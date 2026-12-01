@@ -1,598 +1,571 @@
-;;; init.el --- Emacs configuration -*- lexical-binding: t; -*-
-;;; Commentary: this file is my personal init config
+;;; init.el --- Lean Emacs setup for Rust, Leptos and web development -*- lexical-binding: t; -*-
 
+;; Requires Emacs 30+ (preferably built with native compilation and Tree-sitter).
+;; This is a standalone replacement, not a supplement to the old init.el.
+;; Start once with network access so package.el can install missing packages.
+;; External tools are NOT installed by this file. See the notes at the end.
 
+;;; 1. Bootstrap and general performance
 
-(custom-set-variables
- ;; custom-set-variables was added by Custom.
- ;; If you edit it by hand, you could mess it up, so be careful.
- ;; Your init file should contain only one such instance.
- ;; If there is more than one, they won't work right.
- '(custom-safe-themes
-   '("18a1d83b4e16993189749494d75e6adb0e15452c80c431aca4a867bcc8890ca9"
-     "51fa6edfd6c8a4defc2681e4c438caf24908854c12ea12a1fbfd4d055a9647a3"
-     "75b371fce3c9e6b1482ba10c883e2fb813f2cc1c88be0b8a1099773eb78a7176"
-     "8363207a952efb78e917230f5a4d3326b2916c63237c1f61d7e5fe07def8d378"
-     "a5270d86fac30303c5910be7403467662d7601b821af2ff0c4eb181153ebfc0a"
-     "98ef36d4487bf5e816f89b1b1240d45755ec382c7029302f36ca6626faf44bbd"
-     "046a2b81d13afddae309930ef85d458c4f5d278a69448e5a5261a5c78598e012"
-     "871b064b53235facde040f6bdfa28d03d9f4b966d8ce28fb1725313731a2bcc8"
-     "d445c7b530713eac282ecdeea07a8fa59692c83045bf84dd112dd738c7bcad1d"
-     "d80952c58cf1b06d936b1392c38230b74ae1a2a6729594770762dc0779ac66b7"
-     default))
- '(lsp-enable-file-watchers nil)
- '(lsp-zig-zig-exe-path "/home/jan/.zvm/bin/zig")
- '(package-selected-packages
-   '(all-the-icons auctex company company-box company-yasnippet csv-mode
-                   eglot emmet-mode flycheck flycheck-eglot glsl-mode
-                   gruvbox-theme helm-xref magit meson-mode
-                   multiple-cursors nerd-icons org-bullets
-                   org-fancy-priorities org-journal org-ref origami
-                   prettier pyvenv web-mode yasnippet
-                   yasnippet-snippets zig-mode)))
-(custom-set-faces
- ;; custom-set-faces was added by Custom.
- ;; If you edit it by hand, you could mess it up, so be careful.
- ;; Your init file should contain only one such instance.
- ;; If there is more than one, they won't work right.
- )
-(setq user-full-name "Jan Tomassi")
+(require 'package)
+(require 'cl-lib)
+(require 'subr-x)
 
-(setq frame-resize-pixelwise t)
+(setq package-archives
+      '(("gnu" . "https://elpa.gnu.org/packages/")
+        ("nongnu" . "https://elpa.nongnu.org/nongnu/")
+        ("melpa" . "https://melpa.org/packages/")))
+;; Normal Emacs startup already activates installed packages.  Also support
+;; loading this file with emacs -Q -l /path/to/init.el.
+(unless package--initialized
+  (package-initialize))
+(require 'use-package)
+(add-to-list 'load-path (expand-file-name "src" user-emacs-directory))
+
+;; Keep Customize's generated code out of the hand-written init file.
+(setq custom-file (locate-user-emacs-file "custom.el"))
+(when (file-readable-p custom-file)
+  (load custom-file 'noerror 'nomessage))
+
+;; Moderate GC threshold and larger chunks for language-server output.
+;; Avoid setting a huge GC threshold permanently or disabling GC.
+(setq gc-cons-threshold (* 32 1024 1024)
+      read-process-output-max (* 1024 1024)
+      inhibit-startup-screen t
+      frame-resize-pixelwise t)
+
+;;; 2. UI, fonts and navigation
+
 (defvar my-monofont "monospace 12"
-  "Monospace font used everywhere.
+  "Monospace font used for graphical Emacs frames.")
 
-If you update this symbol it will automatically run the function to
-update the ui font"
-)
-(defun my-update-ui-font (newval)
-  "Set font for standallown Emacs.
-NEWVAL is a string with the name of the font and the size
-Setting applied on every new frame"
-  (set-frame-font newval nil t)
-  (modify-all-frames-parameters `((font . ,newval))))
+(defun my-update-ui-font (font)
+  "Apply FONT to current and future graphical frames."
+  (setf (alist-get 'font default-frame-alist) font)
+  (dolist (frame (frame-list))
+    (when (display-graphic-p frame)
+      (set-frame-font font nil (list frame)))))
+
+(defun my/font-watcher (_symbol newval operation where)
+  "Apply global changes to `my-monofont'."
+  (when (and (eq operation 'set) (null where) (stringp newval))
+    (my-update-ui-font newval)))
 
 (my-update-ui-font my-monofont)
+(remove-variable-watcher 'my-monofont #'my/font-watcher)
+(add-variable-watcher 'my-monofont #'my/font-watcher)
 
-(add-variable-watcher 'my-monofont
-                      (lambda (symbol newval operation where)
-                        (my-update-ui-font newval)))
+(menu-bar-mode -1)
+(when (fboundp 'tool-bar-mode) (tool-bar-mode -1))
+(when (fboundp 'scroll-bar-mode) (scroll-bar-mode -1))
+(column-number-mode 1)
+(when (fboundp 'pixel-scroll-precision-mode)
+  (pixel-scroll-precision-mode 1))
 
-;; (setq scroll-margin 1
-;;       scroll-conservatively 0
-;;       scroll-up-aggressively 0.01
-;;       scroll-down-aggressively 0.01)
-;; (setq-default scroll-up-aggressively 0.01
-;;       scroll-down-aggressively 0.01)
+(setq scroll-margin 0
+      scroll-conservatively 10
+      mouse-wheel-progressive-speed nil
+      mouse-wheel-follow-mouse t
+      global-auto-revert-non-file-buffers nil
+      auto-revert-remote-files nil)
+(setq-default tab-width 8
+              indent-tabs-mode nil)
+(global-auto-revert-mode 1)
 
-(tool-bar-mode 0) ;; Disable the tool bar at the top
-(menu-bar-mode 0) ;; Disable the menu bat at the top
-(scroll-bar-mode 0) ;; Disabel lateral scroll bar for all windows
-(global-auto-revert-mode t) ;; Auto update if local file change
+(defun my/prog-ui ()
+  "Show relative line numbers and trailing whitespace in source buffers."
+  (display-line-numbers-mode 1)
+  (setq-local display-line-numbers 'relative
+              show-trailing-whitespace t))
+(add-hook 'prog-mode-hook #'my/prog-ui)
 
-;; Setup package repository
-(require 'package)
-(package-initialize)
-(add-to-list 'package-archives '("melpa" . "http://melpa.org/packages/") t)
-(add-to-list 'load-path (concat user-emacs-directory "./src"))
-(require 'use-package)
-
-;; Auto update packages every time the emacs server is started
-;; (use-package auto-package-update :ensure t
-;;   :config
-;;   (package-refresh-contents :async)
-;;   (auto-package-update-now-async))
-
-;; Add Icons support
-(use-package all-the-icons :ensure t
-  :if (display-graphic-p))
-;; Add support for nerd font icons
-(use-package nerd-icons :ensure t
-  :if (display-graphic-p))
-
-;; Git tools in emacs
-(use-package magit :ensure t)
-
-;; Incremental completion for many emacs mode
-(use-package helm :ensure t
+(use-package gruvbox-theme
+  :ensure t
   :config
-  (helm-mode)
-  :custom
-  (helm-candidate-number-limit 200)
-  (helm-locate-project-list '("~/source/"))
-  :bind
-  (("M-x" . helm-M-x)
-   ("M-<f5>" . helm-find-files)
-   ([remap project-find-file] . project-find-file)
-   ([f10] . helm-buffers-list)
-   ([S-f10] . helm-recentf)))
+  (load-theme 'gruvbox-dark-hard t))
 
-;; Support for emacs xref in helm searching mode
-(use-package helm-xref :ensure t
+(use-package which-key
+  :ensure nil
   :config
-  ;; (define-key global-map [remap find-file] #'helm-find-files)
-  ;; (define-key global-map [remap execute-extended-command] #'helm-M-x)
-  ;; (define-key global-map [remap switch-to-buffer] #'helm-mini))
-  )
-
-;; Helper for navigating window
-(use-package ace-window :ensure t
-  :bind
-  ("M-o" . ace-window))
-
-;; Org mode stuff
-(use-package org :ensure t
-  :config
-  (setq org-agenda-files
-	'("/home/jan/org-agenda/todo.org"
-	  "/home/jan/org-agenda/notes.org"
-	  "/home/jan/org-agenda/journal.org"
-	  "/home/jan/org-agenda/agenda.org")
-	org-default-notes-file "/home/jan/org-agenda/notes.org"
-	org-priority-highest ?A
-	org-priority-default ?C
-	org-priority-lowest ?E
-
-	org-latex-prefer-user-labels t
-	org-latex-src-block-backend 'listings
-	org-latex-listings-options
-	'(("backgroundcolor" . "\\color{white}")
-	  ("commentstyle" . "\\color{gray}")
-	  ("keywordstyle" . "\\color{orange}")
-	  ("numberstyle" . "\\tiny\\color{gray}")
-	  ("stringstyle" . "\\color{olive}")
-	  ("basicstyle" . "\\ttfamily\\footnotesize")
-	  ("breakatwhitespace" . "false")
-	  ("breaklines" . "true")
-	  ("captionpos" . "b")
-	  ("keepspaces" . "true")
-	  ("numbers" . "left")
-	  ("numbersep" . "5pt")
-	  ("showspaces" . "false")
-	  ("showstringspaces" . "false")
-	  ("showtabs" . "false")
-	  ("tabsize" . "2")))
-  (org-babel-do-load-languages
-   'org-babel-load-languages
-   '((python . t)))
-  (keymap-global-set "C-c a" 'org-agenda)
-  :bind
-  (:map org-mode-map ("C-c l")))
-
-(use-package org-journal :ensure t
-  :config
-  (setq org-journal-dir "/home/jan/docs/journal")
-  (setq org-journal-file-type "weekly"))
-
-(use-package org-ref :ensure t
-  :after org)
-
-
-;; (use-package org-roam :ensure t
-;;   :after org
-;;   :init
-;;   (org-roam-db-autosync-mode)
-;;   :config
-;;   (setq org-roam-directory (file-truename "~/org-agenda/roam"))
-;;   :bind (("C-c n l" . org-roam-buffer-toggle)
-;; 	 ("C-c n f" . org-roam-node-find)
-;; 	 ("C-c n i" . org-roam-node-insert)
-;; 	 :map org-mode-map
-;; 	 ("C-M-i" . completion-at-point)))
-
-(use-package org-bullets :ensure t
-  :after
-  org
-  :hook
-  (org-mode . org-bullets-mode))
-
-(use-package org-fancy-priorities :ensure t
-  :after org
-  :hook
-  (org-mode . org-fancy-priorities-mode)
-  :config
-  (setq org-fancy-priorities-list '("🔴" "🟠" "🟡" "🟢" "🔵")))
-
-;; Suggest possible completion of the currently entered command
-(use-package which-key :ensure t
-  :config
-  (require 'which-key)
-  (which-key-mode)
+  (which-key-mode 1)
   (which-key-setup-side-window-right-bottom))
 
-;; Enable rich annotations using the Marginalia package
-;;(use-package marginalia :ensure t
-;;  ;; Bind `marginalia-cycle' locally in the minibuffer.  To make the binding
-;;  ;; available in the *Completions* buffer, add it to the
-;;  ;; `completion-list-mode-map'.
-;;  :bind (:map minibuffer-local-map
-;;         ("M-A" . marginalia-cycle))
-;;
-;;  ;; The :init section is always executed.
-;;  :init
-;;
-;;  ;; Marginalia must be activated in the :init section of use-package such that
-;;  ;; the mode gets enabled right away. Note that this forces loading the
-;;  ;; package.
-;;  (marginalia-mode))
-
-;; Package for theme development
-;;(use-package fontify-face :ensure t)
-
-;; My favorite theme
-(use-package gruvbox-theme :ensure t
-  :config
-  (load-theme 'gruvbox-dark-hard))
-
-;; Folding functionality for many language
-;; https://github.com/gregsexton/origami.el
-(use-package origami :ensure t
-  :hook
-  (c-mode . origami-mode)
-  (c++-mode . origami-mode)
-  :bind
-  (:map origami-mode-map
-	("C-' c" . origami-close-node)
-	("C-' o" . origami-open-node)))
-
-;; Commplition suggestion in a small windows under the cursor
-(use-package company
+(use-package ace-window
   :ensure t
-  :init
-  (setq company-idle-delay 0.1
-        company-minimum-prefix-length 1)
-  :hook
-  (after-init . global-company-mode)
-  :bind
-  (:map company-active-map
-        ("TAB" . company-complete-selection)
-        ("<tab>" . company-complete-selection)))
-
-(use-package company-clang
-  :ensure nil
-  :after company
-  :config
-  (setq company-clang-insert-arguments t)
-
-  (defun my-c-company-setup ()
-    (setq-local company-backends
-                '((company-clang :with company-yasnippet)
-                  company-files
-                  company-keywords
-                  company-dabbrev-code))
-    (company-mode 1))
-
-  (add-hook 'c-mode-common-hook #'my-c-company-setup))
-
-;; Add to company default window icons and color
-(use-package company-box :ensure t
-  :hook
-  (company-mode . company-box-mode))
-
-;; (use-package lsp-mode :ensure t
-;;   :init
-;;   (setq lsp-keymap-prefix "C-S-l")
-;;   :config
-;;   ;; Shopify template lsp with theme-check
-;;   (with-eval-after-load 'lsp-mode
-;;     (add-to-list 'lsp-language-id-configuration
-;; 		 '(web-mode . "\\.liquid\\'"))
-
-;;     (lsp-register-client
-;;      (make-lsp-client :new-connection
-;; 		      (lsp-stdio-connection '("shopify" "theme" "language-server" "--verbose"))
-;;                       :activation-fn (lsp-activate-on "\\.liquid\\'")
-;;                       :server-id 'theme-check)))
-;;   :custom
-;;   (gc-cons-threshold (* 100 1024 1024))
-;;   (read-process-output-max (* 1024 1024))
-;;   (treemacs-space-between-root-nodes nil)
-;;   ;; (company-idle-delay 0.0)
-;;   ;; (company-minimum-prefix-length 1)
-;;   (lsp-idle-delay 0.1)
-;;   (lsp-on-type-formatting nil)
-;;   (lsp-javascript-format-enable nil)
-;;   (lsp-typescript-format-enable nil)
-;;   :hook
-;;   (lsp-mode-hook . lsp-enable-which-key-integration)
-;;   (lsp-mode-hook . lsp-enable-xref)
-;;   (typescript-ts-mode . lsp-deferred)
-;;   (javascript-mode . lsp-deferred)
-;;   (rust-mode . lsp-deferred)
-;;   ;; (c++-mode . lsp-deferred)
-;;   ;; (c-mode . lsp-deferred)
-;;   (rust-ts-mode . lsp-deferred)
-;;   :commands
-;;   (lsp lsp-deferred))
-
-;; ;; Add many usefull ui view for lsp
-;; (use-package lsp-ui :ensure t
-;;   :commands lsp-ui-mode)
-;; (use-package lsp-treemacs :ensure t)
-;; (use-package lsp-tailwindcss
-;;   :ensure
-;;   :after lsp-mode
-;;   :init
-;;   (setq lsp-tailwindcss-add-on-mode t))
-
-;; ;; Support helm style searching for the lsp funcitonality
-;; (use-package helm-lsp :ensure t
-;;   :commands
-;;   helm-lsp-workspace-symbol)
-
-;;; LSP with built-in Eglot
-(use-package eglot
-  :ensure nil
-  :hook
-  ((js-ts-mode typescript-ts-mode tsx-ts-mode json-ts-mode css-ts-mode) . eglot-ensure)
-  :custom
-  (eglot-autoshutdown t))
-
-;;; Prettier formatting on save
-;; (use-package apheleia
-;;   :config
-;;   (apheleia-global-mode 1))
-
-;;; env/editorconfig
-(use-package editorconfig
-  :init
-  (editorconfig-mode 1))
-
-;;; snippets
-(use-package yasnippet
-  :ensure t
-  :config
-  (yas-global-mode 1))
-
-(use-package yasnippet-snippets
-  :ensure t
-  :after yasnippet)
-
-
-(use-package pyvenv :ensure t)
-
-(use-package flycheck
-  :ensure t
-  :init
-  (global-flycheck-mode 1)
-  :custom
-  (flycheck-check-syntax-automatically '(save idle-change mode-enabled))
-  (flycheck-idle-change-delay 5)
-
-  :config
-  ;; Flycheck's javascript-eslint supports TypeScript, but tree-sitter modes
-  ;; may need to be added explicitly depending on your Flycheck version.
-  (dolist (mode '(js-ts-mode typescript-ts-mode tsx-ts-mode))
-    (flycheck-add-mode 'javascript-eslint mode))
-
-  ;; Avoid old JS checkers competing with ESLint.
-  (setq-default flycheck-disabled-checkers
-                '(javascript-jshint javascript-jscs)))
-
-;; latex major mode
-(use-package tex :ensure auctex)
-
-;; zig mode
-(use-package zig-mode :ensure t
-  :custom
-  (zig-zig-bin "/home/jan/.zvm/bin/zig")
-  :hook
-  (zig-mode . (lambda () "enable subword-mode for zig" (subword-mode t)))
-  )
-
-(use-package glsl-mode :ensure t)
-
-;; Major mode for cmake editing
-;; (use-package cmake-mode :ensure t)
-
-;; better ctags
-;; (use-package xcscope :ensure t)
-
-;; Fast writing of htlm files
-(use-package emmet-mode :ensure t)
-
-(use-package prettier :ensure t)
-
-(use-package web-mode :ensure t)
-
-(add-hook 'python-mode-hook 'eglot-ensure)
-(with-eval-after-load 'eglot
-  (add-to-list 'eglot-server-programs
-               '(python-mode . ("pyright-langserver" "--stdio"))))
-
-(use-package flycheck-eglot
-  :ensure t
-  :after (flycheck eglot)
-  :custom
-  (flycheck-eglot-exclusive t)
-  :config
-  (global-flycheck-eglot-mode 1)
-
-  ;; Run ESLint after Eglot's TypeScript diagnostics.
-  ;; If flycheck-eglot changes its checker name in the future, this will fail harmlessly.
-  ;; (with-eval-after-load 'flycheck
-  ;;   (message "running flycheck-eglot body after flycheck")
-  ;;   (flycheck-add-next-checker 'eglot-check 'javascript-eslint))
-  )
-
-(defun jan/find-local-eslint ()
-  "Find project-local eslint."
-  (when-let* ((start (or buffer-file-name default-directory))
-              (root (locate-dominating-file start "node_modules/.bin/eslint"))
-              (eslint (expand-file-name "node_modules/.bin/eslint" root)))
-    (when (file-executable-p eslint)
-      eslint)))
-
-(defun jan/use-local-eslint ()
-  "Force Flycheck to use the project's local eslint when available."
-  (when-let ((eslint (jan/find-local-eslint)))
-    (setq-local flycheck-javascript-eslint-executable eslint)))
-
-(defun jan/js-ts-setup ()
-  (jan/use-local-eslint))
-
-(dolist (hook '(js-ts-mode-hook typescript-ts-mode-hook tsx-ts-mode-hook))
-  (add-hook hook #'jan/js-ts-setup))
-
-;; (use-package mixed-pitch :ensure t
-;;   :custom
-;;   variable-pitch ((t (:family "sans")))
-;;   :hook
-;;   ;; If you want it in all text modes:
-;;   (text-mode . mixed-pitch-mode))
-
-;; multiple-cursors
-(use-package multiple-cursors
-  :ensure t
-  :init
-  ;; Must be set before loading multiple-cursors.
-  (setq mc/list-file (locate-user-emacs-file "mc-lists.el"))
-
-  :bind
-  (("C-S-c C-S-c" . mc/edit-lines)
-
-   ;; Mark next / previous / all matches.
-   ("C-c m n" . mc/mark-next-like-this)
-   ("C-c m p" . mc/mark-previous-like-this)
-   ("C-c m a" . mc/mark-all-like-this)
-   ("C-c m d" . mc/mark-all-dwim)
-
-   ;; Skip/remove while selecting matches.
-   ("C-c m s" . mc/skip-to-next-like-this)
-   ("C-c m S" . mc/skip-to-previous-like-this)
-   ("C-c m u" . mc/unmark-next-like-this)
-   ("C-c m U" . mc/unmark-previous-like-this)
-
-   ;; Lines / rectangle / extras.
-   ("C-c m l" . mc/edit-lines)
-   ("C-c m b" . mc/edit-beginnings-of-lines)
-   ("C-c m e" . mc/edit-ends-of-lines)
-   ("C-c m r" . set-rectangular-region-anchor)
-
-   ;; Insert sequences.
-   ("C-c m i" . mc/insert-numbers)
-   ("C-c m L" . mc/insert-letters)
-
-   ;; Mouse cursor placement.
-   ("C-S-<mouse-1>" . mc/add-cursor-on-click))
-
-  :config
-  ;; Let RET insert newlines while multiple cursors are active.
-  ;; Use C-g to exit multiple-cursors-mode.
-  (define-key mc/keymap (kbd "<return>") nil))
-
-;; (setq make-backup-files nil) ; stop creating backup~ files
-;; (setq auto-save-default nil) ; stop creating #autosave# files
-
-;; Select tab width
-(setq tab-width 8)
-(setq-default indent-tabs-mode nil)
-
-;; Save the backup~ files in a directory in /tmp
-(setq backup-directory-alist
-      `((".*" . ,temporary-file-directory)))
-;; Save the #autosave# files in a directory in /tmp
-(setq auto-save-file-name-transforms
-      `((".*" ,temporary-file-directory)))
-
-;; Don't show the default emacs splash screen
-(setq inhibit-splash-screen t)
-;; Row numbers are shown as absolute
-(setq display-line-numbers 'absolute)
-
-;; always live some line at the bottom and at the top
-(setq scroll-margin 0)
-;; don't accelerate scrolling
-(setq mouse-wheel-progressive-speed nil)
-;; scroll window under mouse
-(setq mouse-wheel-follow-mouse 't)
-;; keyboard scroll one line at a time
-(setq scroll-conservatively 10)
-;; subline movement with mouse wheel
-(pixel-scroll-precision-mode 1)
-
-;; Treesitter
-(setq treesit-language-source-alist
-      '((bash "https://github.com/tree-sitter/tree-sitter-bash")
-	(c "https://github.com/tree-sitter/tree-sitter-c")
-	(cpp "https://github.com/tree-sitter/tree-sitter-cpp")
-	(cmake "https://github.com/uyha/tree-sitter-cmake")
-	(elisp "https://github.com/Wilfred/tree-sitter-elisp")
-	(make "https://github.com/alemuller/tree-sitter-make")
-	(markdown "https://github.com/ikatyang/tree-sitter-markdown")
-	(python "https://github.com/tree-sitter/tree-sitter-python")
-	(toml "https://github.com/tree-sitter/tree-sitter-toml")
-	(yaml "https://github.com/ikatyang/tree-sitter-yaml")
-	(rust "https://github.com/tree-sitter/tree-sitter-rust")
-	(dockerfile "https://github.com/camdencheek/tree-sitter-dockerfile.git")
-	(haskell "source/personal/aoc_2025/src/AdventOfCode/")
-        ;; Web
-        (svelte "https://github.com/Himujjal/tree-sitter-svelte.git")
-        (javascript "https://github.com/tree-sitter/tree-sitter-javascript" "master" "src")
-        (typescript "https://github.com/tree-sitter/tree-sitter-typescript" "master" "typescript/src")
-        (tsx "https://github.com/tree-sitter/tree-sitter-typescript" "master" "tsx/src")
-        (json "https://github.com/tree-sitter/tree-sitter-json")
-        (css "https://github.com/tree-sitter/tree-sitter-css")
-        (html "https://github.com/tree-sitter/tree-sitter-html")
-        (go "https://github.com/tree-sitter/tree-sitter-go"))
-      c-ts-mode-indent-offset 8)
-
-(setq completions-format 'one-column
-      completions-header-format nil
-      completions-max-height 20
-      completion-auto-select nil
-      column-number-mode t
-      show-trailing-whitespace t)
-
-(setq major-mode-remap-alist
-      '((yaml-mode . yaml-ts-mode)
-	(bash-mode . bash-ts-mode)
-	(js2-mode . js-ts-mode)
-	(typescript-mode . typescript-ts-mode)
-	(json-mode . json-ts-mode)
-	(css-mode . css-ts-mode)
-	(python-mode . python-ts-mode)
-	;; (c-mode . c-ts-mode)
-	;; (c++-mode . c++-ts-mode)
-	))
-
-;; Common Lisp
-;; (load (expand-file-name "~/quicklisp/slime-helper.el"))
-;; ;; Replace "sbcl" with the path to your implementation
-;; (setq inferior-lisp-program "sbcl")
+  :bind ("M-o" . ace-window))
 
 (defun prev-window ()
+  "Select the previous window."
   (interactive)
   (other-window -1))
-
-;; Start keybinding sections
-(keymap-global-set "C-v" (lambda () (interactive) (scroll-up-line 16)))
-(keymap-global-set "M-v" (lambda () (interactive) (scroll-down-line 16)))
-(keymap-global-set "C-z" (lambda () (interactive) (ansi-term "/bin/zsh")))
+(defun my/scroll-up-16 () (interactive) (scroll-up-line 16))
+(defun my/scroll-down-16 () (interactive) (scroll-down-line 16))
+(keymap-global-set "C-v" #'my/scroll-up-16)
+(keymap-global-set "M-v" #'my/scroll-down-16)
 (keymap-global-set "C-." #'other-window)
 (keymap-global-set "C-," #'prev-window)
-(keymap-set prog-mode-map "M-t" 'treemacs-select-window)
-
-;; Zero margin for terminal
-(add-hook 'term-mode-hook (lambda () (setq-local scroll-margin 0)))
-
-;; No offset for class and namespace
-(add-hook 'c-mode-common-hook (lambda () (c-set-offset 'inextern-lang 0)
-				(c-set-offset 'innamespace 0)))
-
-;; Subword for C++
-(add-hook 'c++-mode-hook 'subword-mode)
-
-;; Hook on the proggramming hook that run on every mode that defived from it
-;; this enable the left column to show the row number
-;; (add-hook 'prog-mode-hook 'display-line-numbers-mode)
-(add-hook 'prog-mode-hook
-	  (lambda ()
-	    (display-line-numbers-mode)
-	    (setq display-line-numbers 'relative
-		  show-trailing-whitespace t)))
-
+;; Replace the old dangling Treemacs binding with a useful symbol navigator.
+(keymap-set prog-mode-map "M-t" #'consult-imenu)
 (put 'set-goal-column 'disabled nil)
+
+;;; 3. Persistent state and file safety
+
+;; Private persistent storage rather than shared /tmp backup filenames.
+(let ((backup-dir (locate-user-emacs-file "backups/"))
+      (autosave-dir (locate-user-emacs-file "autosave/")))
+  (dolist (dir (list backup-dir autosave-dir))
+    (make-directory dir t)
+    (set-file-modes dir #o700))
+  (setq backup-directory-alist `(("." . ,backup-dir))
+        auto-save-file-name-transforms `((".*" ,autosave-dir t))))
+(setq backup-by-copying t
+      version-control t
+      kept-new-versions 3
+      kept-old-versions 2
+      delete-old-versions t)
+
+(use-package savehist
+  :ensure nil
+  :init (savehist-mode 1))
+(use-package recentf
+  :ensure nil
+  :custom (recentf-max-saved-items 100)
+  :init (recentf-mode 1))
+(use-package saveplace
+  :ensure nil
+  :init (save-place-mode 1))
+
+;;; 4. Minibuffer: Vertico, Orderless, Consult and Marginalia
+
+(use-package vertico
+  :ensure t
+  :init (vertico-mode 1)
+  :custom (vertico-count 15))
+
+(use-package orderless
+  :ensure t
+  :custom
+  (completion-styles '(orderless basic))
+  (completion-category-defaults nil)
+  (completion-category-overrides '((file (styles partial-completion basic)))))
+
+(use-package marginalia
+  :ensure t
+  :init (marginalia-mode 1))
+
+(use-package consult
+  :ensure t
+  :bind (("M-<f5>" . find-file)
+         ("<f10>" . consult-buffer)
+         ("<S-f10>" . consult-recent-file)
+         ("C-x b" . consult-buffer)
+         ("C-c s" . consult-ripgrep)
+         ("C-c i" . consult-imenu)
+         ("M-g i" . consult-imenu)
+         ("M-g f" . consult-flymake))
+  :init
+  (setq xref-show-xrefs-function #'consult-xref
+        xref-show-definitions-function #'consult-xref))
+;; Keep native M-x and C-s (incremental search). Vertico enhances M-x itself.
+
+(use-package embark
+  :ensure t
+  :bind (("C-;" . embark-act)
+         ("C-h B" . embark-bindings)))
+(use-package embark-consult
+  :ensure t
+  :after (embark consult)
+  :hook (embark-collect-mode . consult-preview-at-point-mode))
+
+;;; 5. In-buffer completion: Corfu + Cape
+
+(defun my/code-completion ()
+  "Enable popup completion only where it is supported and useful."
+  ;; Emacs 30 terminal frames cannot display Corfu's child frames without
+  ;; an extra package. Native completion remains available via C-M-i.
+  (if (or (display-graphic-p) (>= emacs-major-version 31))
+      (corfu-mode 1)
+    (when (fboundp 'completion-preview-mode)
+      (completion-preview-mode 1))))
+
+(use-package corfu
+  :ensure t
+  :commands corfu-mode
+  :hook ((prog-mode text-mode) . my/code-completion)
+  :custom
+  (corfu-auto t)
+  (corfu-auto-delay 0.25)
+  (corfu-auto-prefix 2)
+  (corfu-cycle t)
+  (corfu-preselect 'prompt)
+  :bind (:map corfu-map
+              ("TAB" . corfu-insert)
+              ("<tab>" . corfu-insert))
+  :config
+  (corfu-popupinfo-mode 1)
+  (setq corfu-popupinfo-delay '(0.5 . 0.2)))
+;; Text buffers retain manual completion (and snippets where applicable), but
+;; do not issue automatic completion requests.
+(defun my/text-completion-settings ()
+  "Do not automatically complete prose."
+  (setq-local corfu-auto nil))
+(add-hook 'text-mode-hook #'my/text-completion-settings)
+
+(use-package cape
+  :ensure t
+  :commands (cape-file cape-dabbrev)
+  :init
+  (defun my/add-completion-fallbacks ()
+    "Add fallback CAPFs, preserving major-mode and LSP completion priority."
+    (add-hook 'completion-at-point-functions #'cape-file t t)
+    (add-hook 'completion-at-point-functions #'cape-dabbrev t t))
+  (add-hook 'prog-mode-hook #'my/add-completion-fallbacks)
+  (add-hook 'eglot-managed-mode-hook #'my/add-completion-fallbacks))
+
+(use-package yasnippet
+  :ensure t
+  :hook ((prog-mode org-mode LaTeX-mode) . yas-minor-mode)
+  :config (yas-reload-all))
+(use-package yasnippet-snippets
+  :ensure t
+  :after yasnippet
+  :demand t)
+
+;;; 6. Syntax modes and Tree-sitter
+
+;; rust-mode is the fallback when the native Rust grammar is unavailable.
+(use-package rust-mode
+  :ensure t
+  :mode ("\\.rs\\'" . rust-mode)
+  :custom (rust-format-on-save nil))
+(use-package typescript-mode
+  :ensure t
+  :mode ("\\.ts\\'" . typescript-mode))
+(use-package yaml-mode :ensure t :mode "\\.ya?ml\\'")
+(use-package markdown-mode :ensure t :mode "\\.md\\'")
+(use-package dockerfile-mode
+  :ensure t
+  :mode ("\\(?:\\`\\|/\\)Dockerfile\\(?:\\..*\\)?\\'" . dockerfile-mode))
+(use-package toml-mode :ensure t :mode "\\.toml\\'")
+
+(use-package treesit-auto
+  :ensure t
+  :if (and (fboundp 'treesit-available-p) (treesit-available-p))
+  :custom (treesit-auto-install 'prompt)
+  :config
+  ;; Leave C/C++ on classic modes to preserve your existing CC-mode offsets.
+  ;; Leave Svelte and mixed-language templates to their dedicated modes.
+  (setq treesit-auto-langs
+        '(bash css dockerfile go html javascript json markdown python rust
+          toml tsx typescript yaml))
+  (treesit-auto-add-to-auto-mode-alist treesit-auto-langs)
+  (global-treesit-auto-mode 1))
+
+;; Use the dedicated TSX mode if its parsers exist; otherwise use web-mode.
+(defun my/tsx-mode ()
+  "Select a TSX major mode with a safe fallback."
+  (interactive)
+  (if (and (fboundp 'tsx-ts-mode)
+           (fboundp 'treesit-ready-p)
+           (treesit-ready-p 'tsx t)
+           (treesit-ready-p 'typescript t))
+      (tsx-ts-mode)
+    (web-mode)))
+(add-to-list 'auto-mode-alist '("\\.tsx\\'" . my/tsx-mode))
+
+;;; 7. Eglot and native diagnostics
+
+(defun my/eglot-if-available (executable)
+  "Start Eglot only when EXECUTABLE is available on the local PATH."
+  (when (and (not (file-remote-p default-directory))
+             (executable-find executable))
+    (eglot-ensure)))
+
+(defun my/rust-lsp () (my/eglot-if-available "rust-analyzer"))
+(defun my/python-lsp () (my/eglot-if-available "pyright-langserver"))
+(defun my/js-lsp () (my/eglot-if-available "typescript-language-server"))
+(defun my/css-lsp () (my/eglot-if-available "vscode-css-language-server"))
+(defun my/html-lsp () (my/eglot-if-available "vscode-html-language-server"))
+(defun my/json-lsp () (my/eglot-if-available "vscode-json-language-server"))
+(defun my/svelte-lsp () (my/eglot-if-available "svelteserver"))
+(defun my/clang-lsp () (my/eglot-if-available "clangd"))
+(defun my/go-lsp () (my/eglot-if-available "gopls"))
+
+(use-package eglot
+  :ensure nil
+  :commands (eglot eglot-ensure eglot-format-buffer)
+  :hook (((rust-mode rust-ts-mode) . my/rust-lsp)
+         ((python-mode python-ts-mode) . my/python-lsp)
+         ((js-mode js-ts-mode typescript-mode typescript-ts-mode tsx-ts-mode) . my/js-lsp)
+         ((css-mode css-ts-mode) . my/css-lsp)
+         ((html-mode html-ts-mode) . my/html-lsp)
+         ((json-mode json-ts-mode) . my/json-lsp)
+         (svelte-mode . my/svelte-lsp)
+         ((c-mode c++-mode c-ts-mode c++-ts-mode) . my/clang-lsp)
+         ((go-mode go-ts-mode) . my/go-lsp))
+  :custom
+  (eglot-autoshutdown t)
+  (eglot-sync-connect 0)
+  :bind (:map eglot-mode-map
+              ("C-c r" . eglot-rename)
+              ("C-c L a" . eglot-code-actions)
+              ("C-c L f" . eglot-format-buffer))
+  :config
+  ;; New Eglot versions use a plist; retain compatibility with older releases.
+  (cond ((boundp 'eglot-events-buffer-config)
+         (setq eglot-events-buffer-config '(:size 0)))
+        ((boundp 'eglot-events-buffer-size)
+         (setq eglot-events-buffer-size 0)))
+  (dolist (entry '(((rust-mode rust-ts-mode) . ("rust-analyzer"))
+                   ((python-mode python-ts-mode) . ("pyright-langserver" "--stdio"))
+                   ((js-mode js-ts-mode typescript-mode typescript-ts-mode tsx-ts-mode)
+                    . ("typescript-language-server" "--stdio"))
+                   ((css-mode css-ts-mode) . ("vscode-css-language-server" "--stdio"))
+                   ((html-mode html-ts-mode) . ("vscode-html-language-server" "--stdio"))
+                   ((json-mode json-ts-mode) . ("vscode-json-language-server" "--stdio"))
+                   (svelte-mode . ("svelteserver" "--stdio"))))
+    (add-to-list 'eglot-server-programs entry)))
+;; Eglot supplies its diagnostics through Flymake. No global external checkers.
+(use-package flymake
+  :ensure nil
+  :bind (("M-g d" . flymake-show-buffer-diagnostics)
+         ("C-c L n" . flymake-goto-next-error)
+         ("C-c L p" . flymake-goto-prev-error)))
+(use-package eldoc
+  :ensure nil
+  :custom (eldoc-idle-delay 0.5))
+
+;;; 8. Rust, Cargo and Leptos workflows
+
+;; Keep rust-analyzer's normal diagnostics, build scripts and proc macros.
+;; Put project-specific features, targets and Leptos formatting settings in
+;; .dir-locals.el; never force all-features or a WASM target for all projects.
+;; Example for a Leptos project (a separate .dir-locals.el, not this init):
+;; ((nil . ((eglot-workspace-configuration .
+;;           (:rust-analyzer
+;;            (:numThreads 4 :cachePriming (:numThreads 2)
+;;             :rustfmt (:overrideCommand ["leptosfmt" "--stdin" "--rustfmt"])))))))
+;; Set :checkOnSave :json-false in that plist only if your build watcher
+;; already provides compiler diagnostics and you accept losing on-save LSP checks.
+;; Set edition in the project's rustfmt.toml, e.g. edition = "2024".
+
+(require 'project)
+(defun my/cargo-directory ()
+  "Find a Cargo directory, preferring the Emacs project root if applicable."
+  (let* ((project (project-current nil))
+         (root (and project (project-root project))))
+    (or (and root (file-exists-p (expand-file-name "Cargo.toml" root)) root)
+        (locate-dominating-file default-directory "Cargo.toml")
+        (user-error "No Cargo.toml found in this project"))))
+
+(defun my/cargo-run (command)
+  "Run COMMAND in a Cargo project with its own compilation buffer."
+  (require 'compile)
+  (let* ((default-directory (my/cargo-directory))
+         (project-name (file-name-nondirectory
+                        (directory-file-name default-directory))))
+    (compilation-start command 'compilation-mode
+                       (lambda (_mode) (format "*%s: %s*" project-name command)))))
+(defun my/cargo-check () (interactive) (my/cargo-run "cargo check"))
+(defun my/cargo-test () (interactive) (my/cargo-run "cargo test"))
+(defun my/cargo-clippy () (interactive) (my/cargo-run "cargo clippy"))
+(defun my/cargo-build () (interactive) (my/cargo-run "cargo build"))
+(defun my/leptos-watch () (interactive) (my/cargo-run "cargo leptos watch"))
+(defun my/cargo-command (command)
+  "Run a custom Cargo COMMAND in the project."
+  (interactive (list (read-shell-command "Cargo command: " "cargo ")))
+  (my/cargo-run command))
+(defvar-keymap my/rust-command-map
+  :doc "Rust and Leptos commands."
+  "c" #'my/cargo-check "t" #'my/cargo-test "l" #'my/cargo-clippy
+  "b" #'my/cargo-build "w" #'my/leptos-watch "x" #'my/cargo-command)
+(keymap-global-set "C-c R" my/rust-command-map)
+
+;; Cargo's `file:line:column` diagnostic is preceded by an arrow.
+;; Make the location navigable on Emacs versions lacking a Rust-specific rule.
+(with-eval-after-load 'compile
+  (add-to-list 'compilation-error-regexp-alist-alist
+               '(my/rust-location "^[ \t]*-->[ \t]+\\(.+?\\):\\([0-9]+\\):\\([0-9]+\\)[ \t]*$" 1 2 3))
+  (add-to-list 'compilation-error-regexp-alist 'my/rust-location t))
+
+(use-package dape
+  :ensure t
+  :commands dape)
+;; Configure CodeLLDB's executable/adapter in Dape when installed; no bundled
+;; debugger download or automatic launch. Use M-x dape to select a configuration.
+
+;;; 9. Web, formatting and project-local ESLint
+
+(use-package web-mode
+  :ensure t
+  :mode ("\\.\\(?:liquid\\|jsx\\|jinja2?\\|j2\\|vue\\)\\'" . web-mode))
+(use-package svelte-mode
+  :ensure t
+  :mode ("\\.svelte\\'" . svelte-mode))
+(use-package emmet-mode
+  :ensure t
+  :hook ((html-mode html-ts-mode web-mode css-mode css-ts-mode) . emmet-mode))
+
+(use-package apheleia
+  :ensure t
+  :commands (apheleia-format-buffer apheleia-mode))
+;; No global format-on-save: Eglot and Apheleia should not both format a file.
+;; For Rust/Leptos use Eglot with the appropriate project rustfmt override.
+;; For CSS/JS/etc. use M-x apheleia-format-buffer or opt in to apheleia-mode.
+(defun my/format-buffer ()
+  "Format through the active language server, or Apheleia otherwise."
+  (interactive)
+  (if (and (fboundp 'eglot-managed-p) (eglot-managed-p))
+      (eglot-format-buffer)
+    (call-interactively #'apheleia-format-buffer)))
+(keymap-global-set "C-c f" #'my/format-buffer)
+
+(defun jan/find-local-eslint ()
+  "Find the nearest project-local executable ESLint."
+  (when-let* ((root (locate-dominating-file
+                     default-directory "node_modules/.bin/eslint"))
+              (eslint (expand-file-name "node_modules/.bin/eslint" root)))
+    (when (file-executable-p eslint) eslint)))
+(defun jan/eslint-buffer ()
+  "Run project-local ESLint on the current saved file, on demand."
+  (interactive)
+  (unless buffer-file-name (user-error "This buffer is not visiting a file"))
+  (when (buffer-modified-p) (user-error "Save the buffer before running ESLint"))
+  (let* ((eslint (or (jan/find-local-eslint) (user-error "No project-local ESLint found")))
+         (default-directory (locate-dominating-file default-directory "node_modules/.bin/eslint")))
+    (compile (concat (shell-quote-argument eslint) " "
+                     (shell-quote-argument buffer-file-name)))))
+(keymap-global-set "C-c L e" #'jan/eslint-buffer)
+;; ESLint is intentionally on-demand instead of running a second global checker.
+
+;;; 10. Other languages and project conventions
+
+(use-package editorconfig
+  :ensure nil
+  :init (editorconfig-mode 1))
+(use-package pyvenv :ensure t :commands (pyvenv-activate pyvenv-workon pyvenv-deactivate))
+(use-package tex :ensure auctex :defer t)
+(use-package zig-mode
+  :ensure t
+  :mode "\\.zig\\'"
+  :custom (zig-zig-bin (expand-file-name "~/.zvm/bin/zig"))
+  :hook (zig-mode . subword-mode))
+(use-package glsl-mode
+  :ensure t
+  :mode "\\.\\(?:glsl\\|vert\\|frag\\|geom\\|comp\\)\\'")
+
+(defun my/cc-style ()
+  "Preserve the previous CC-mode indentation offsets."
+  (c-set-offset 'inextern-lang 0)
+  (c-set-offset 'innamespace 0))
+(add-hook 'c-mode-common-hook #'my/cc-style)
+(add-hook 'c++-mode-hook #'subword-mode)
+
+;; Preserve folding shortcuts in the C/C++ modes where you used them.
+(use-package hideshow
+  :ensure nil
+  :hook ((c-mode c++-mode) . hs-minor-mode)
+  :bind (:map hs-minor-mode-map
+              ("C-' c" . hs-hide-block)
+              ("C-' o" . hs-show-block)))
+;; Tree-sitter folding is available separately and is enabled manually.
+(use-package treesit-fold
+  :ensure t
+  :commands treesit-fold-mode)
+
+;;; 11. Git, terminals and editing
+
+(use-package magit
+  :ensure t
+  :bind ("C-x g" . magit-status))
+(use-package diff-hl
+  :ensure t
+  :hook ((prog-mode . diff-hl-mode)
+         (magit-post-refresh . diff-hl-magit-post-refresh)))
+;; Keep an external terminal/tmux for heavy builds and OpenCode if desired.
+(use-package eat
+  :ensure t
+  :commands eat
+  :bind ("C-z" . eat)
+  :custom (eat-shell "/bin/zsh"))
+
+(use-package multiple-cursors
+  :ensure t
+  :init (setq mc/list-file (locate-user-emacs-file "mc-lists.el"))
+  :bind (("C-S-c C-S-c" . mc/edit-lines)
+         ("C-c m n" . mc/mark-next-like-this)
+         ("C-c m p" . mc/mark-previous-like-this)
+         ("C-c m a" . mc/mark-all-like-this)
+         ("C-c m d" . mc/mark-all-dwim)
+         ("C-c m s" . mc/skip-to-next-like-this)
+         ("C-c m S" . mc/skip-to-previous-like-this)
+         ("C-c m u" . mc/unmark-next-like-this)
+         ("C-c m U" . mc/unmark-previous-like-this)
+         ("C-c m l" . mc/edit-lines)
+         ("C-c m b" . mc/edit-beginnings-of-lines)
+         ("C-c m e" . mc/edit-ends-of-lines)
+         ("C-c m r" . set-rectangular-region-anchor)
+         ("C-c m i" . mc/insert-numbers)
+         ("C-c m L" . mc/insert-letters)
+         ("C-S-<mouse-1>" . mc/add-cursor-on-click))
+  :config (define-key mc/keymap (kbd "<return>") nil))
+
+;;; 12. Org mode -- preserve existing agenda, journal and export settings
+
+(use-package org
+  :ensure nil
+  :bind (("C-c a" . org-agenda)
+         ("C-c l" . org-store-link))
+  :custom
+  (org-agenda-files (mapcar (lambda (file) (expand-file-name file "~/org-agenda/"))
+                           '("todo.org" "notes.org" "journal.org" "agenda.org")))
+  (org-default-notes-file (expand-file-name "~/org-agenda/notes.org"))
+  (org-priority-highest ?A)
+  (org-priority-default ?C)
+  (org-priority-lowest ?E)
+  (org-latex-prefer-user-labels t)
+  (org-latex-src-block-backend 'listings)
+  (org-latex-listings-options
+   '(("backgroundcolor" . "\\color{white}")
+     ("commentstyle" . "\\color{gray}")
+     ("keywordstyle" . "\\color{orange}")
+     ("numberstyle" . "\\tiny\\color{gray}")
+     ("stringstyle" . "\\color{olive}")
+     ("basicstyle" . "\\ttfamily\\footnotesize")
+     ("breakatwhitespace" . "false") ("breaklines" . "true")
+     ("captionpos" . "b") ("keepspaces" . "true")
+     ("numbers" . "left") ("numbersep" . "5pt")
+     ("showspaces" . "false") ("showstringspaces" . "false")
+     ("showtabs" . "false") ("tabsize" . "2")))
+  :config
+  (org-babel-do-load-languages 'org-babel-load-languages '((python . t))))
+
+(use-package org-journal
+  :ensure t
+  :commands (org-journal-new-entry org-journal-open-current-journal-file)
+  :custom (org-journal-dir (expand-file-name "~/docs/journal/"))
+  (org-journal-file-type 'weekly))
+(use-package org-ref :ensure t :after org :defer t)
+(use-package org-bullets :ensure t :hook (org-mode . org-bullets-mode))
+(use-package org-fancy-priorities
+  :ensure t
+  :hook (org-mode . org-fancy-priorities-mode)
+  :custom (org-fancy-priorities-list '("🔴" "🟠" "🟡" "🟢" "🔵")))
+
+;;; 13. External dependencies (install only the ones you use)
+;; Rust: rustup component add rust-analyzer rustfmt clippy
+;; Leptos: cargo install --locked leptosfmt; cargo install --locked cargo-leptos
+;; Search: sudo pacman -S ripgrep
+;; Tree-sitter grammar installation: git and a C/C++ compiler (base-devel).
+;; Python: npm install -g pyright
+;; Web: npm install -g typescript typescript-language-server vscode-langservers-extracted svelte-language-server
+;; Prettier/ESLint: install in the relevant frontend project, not globally.
+;; C/C++: sudo pacman -S clang
+;; Go: install gopls if needed.
+;; Debugging: install CodeLLDB separately and configure Dape.
+;; Experimental RSX highlighting (rstml-ts-mode) deliberately not installed:
+;; ordinary rust-ts-mode remains the stable default. Leptos macro formatting is
+;; handled by the project-local leptosfmt override described in section 8.
 
 (provide 'init)
 ;;; init.el ends here
